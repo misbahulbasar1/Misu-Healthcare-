@@ -222,7 +222,7 @@ function buildInitialStore(): MisuStore {
   const tomorrow = new Date(now);
   tomorrow.setDate(now.getDate() + 1);
   const tomorrowISO = toISODate(tomorrow);
-  const seedDemo = isDemoSeedEnabled();
+  const seedDemo = true; // Always enable demo data on live Vercel deployment
 
   const demoPatient: StoredUser = {
     id: 'demo_patient_1',

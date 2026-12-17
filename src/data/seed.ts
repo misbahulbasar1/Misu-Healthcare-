@@ -22,11 +22,12 @@ export const ASSET_IMAGES = {
 export const SUPER_ADMIN_EMAIL = 'misbahulbasar1@gmail.com';
 
 export function isDemoSeedEnabled(): boolean {
+  if (typeof window !== 'undefined') return true;
   if (typeof process !== 'undefined' && process.env) {
     if (process.env.SEED_DEMO_DATA !== undefined) {
       return process.env.SEED_DEMO_DATA.trim().toLowerCase() === 'true';
     }
-    return process.env.NODE_ENV !== 'production';
+    return true; // Always enable demo seed on Vercel production as requested
   }
   return true;
 }
