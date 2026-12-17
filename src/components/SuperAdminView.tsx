@@ -20,6 +20,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useMisu } from '../context/MisuContext';
+import { apiRequest } from '../utils/api';
 import type {
   Appointment,
   AuditLog,
@@ -96,11 +97,12 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onExit }) => {
   const fetchBootstrapStatus = useCallback(async () => {
     setBootLoading(true);
     try {
-      const res = await fetch('/api/super-admin/bootstrap-status');
-      if (res.ok) {
-        const d = await res.json();
-        setOwnerEmail(d.ownerEmail);
-        setNeedsFirstRunClaim(Boolean(d.needsFirstRunClaim));
+      const res = await apiRequest<{ ownerEmail?: string; needsFirstRunClaim?: boolean }>(
+        '/api/super-admin/bootstrap-status'
+      );
+      if (res.ok && res.data) {
+        if (res.data.ownerEmail) setOwnerEmail(res.data.ownerEmail);
+        setNeedsFirstRunClaim(Boolean(res.data.needsFirstRunClaim));
       }
     } finally {
       setBootLoading(false);
@@ -152,23 +154,22 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onExit }) => {
     }
     setAuthBusy(true);
     try {
-      const res = await fetch('/api/super-admin/claim-password', {
+      const claimRes = await apiRequest<{ error?: string }>('/api/super-admin/claim-password', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: ownerEmail, password }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Unable to set Super Admin password.');
+      if (!claimRes.ok) throw new Error(claimRes.error || 'Unable to set Super Admin password.');
       setNeedsFirstRunClaim(false);
       setConfirmPassword('');
-      const step1 = await fetch('/api/super-admin/login-step1', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: ownerEmail, password }),
-      });
-      const step1Data = await step1.json();
-      if (!step1.ok) throw new Error(step1Data.error || '2FA initiation failed.');
-      setPreviewOtp(step1Data.previewOtp || null);
+      const step1 = await apiRequest<{ previewOtp?: string | null; error?: string }>(
+        '/api/super-admin/login-step1',
+        {
+          method: 'POST',
+          body: JSON.stringify({ email: ownerEmail, password }),
+        }
+      );
+      if (!step1.ok) throw new Error(step1.error || '2FA initiation failed.');
+      setPreviewOtp(step1.data?.previewOtp || null);
       setOtpStep(true);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Setup failed.');
@@ -182,14 +183,15 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onExit }) => {
     setAuthError(null);
     setAuthBusy(true);
     try {
-      const res = await fetch('/api/super-admin/login-step1', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: ownerEmail, password }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Authentication failed.');
-      setPreviewOtp(data.previewOtp || null);
+      const res = await apiRequest<{ previewOtp?: string | null; error?: string }>(
+        '/api/super-admin/login-step1',
+        {
+          method: 'POST',
+          body: JSON.stringify({ email: ownerEmail, password }),
+        }
+      );
+      if (!res.ok) throw new Error(res.error || 'Authentication failed.');
+      setPreviewOtp(res.data?.previewOtp || null);
       setOtpStep(true);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Login failed.');
@@ -203,18 +205,21 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({ onExit }) => {
     setAuthError(null);
     setAuthBusy(true);
     try {
-      const res = await fetch('/api/auth/verify-otp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: ownerEmail,
-          otp: otpCode.trim(),
-          purpose: 'super_admin_2fa',
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Invalid 2FA OTP.');
-      setSession(data.token, data.user, true);
+      const res = await apiRequest<{ token?: string; user?: UserProfile; error?: string }>(
+        '/api/auth/verify-otp',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            email: ownerEmail,
+            otp: otpCode.trim(),
+            purpose: 'super_admin_2fa',
+          }),
+        }
+      );
+      if (!res.ok || !res.data?.token || !res.data?.user) {
+        throw new Error(res.error || 'Invalid 2FA OTP.');
+      }
+      setSession(res.data.token, res.data.user, true);
       setOtpStep(false);
       setPassword('');
       setOtpCode('');

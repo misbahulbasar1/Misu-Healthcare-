@@ -25,6 +25,7 @@ import type {
   UserProfile,
 } from '../types/misu';
 import { addRecentLocationList, toSavedPlace, upsertSavedPlaceList } from '../utils/location';
+import { apiRequest, safeFetchJson } from '../utils/api';
 
 export interface SlotOccupancy {
   doctorId: string;
@@ -226,11 +227,9 @@ export const MisuProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
       if (activeToken || userRef.current) {
         try {
-          await fetch('/api/account/location', {
+          await apiRequest('/api/account/location', {
             method: 'PUT',
-            credentials: 'same-origin',
             headers: {
-              'Content-Type': 'application/json',
               ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {}),
             },
             body: JSON.stringify(payload),
@@ -323,19 +322,11 @@ export const MisuProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const apiFetch = useCallback(async <T = unknown,>(url: string, init: RequestInit = {}): Promise<T> => {
     const headers = new Headers(init.headers);
-    if (!headers.has('Content-Type') && init.body) {
-      headers.set('Content-Type', 'application/json');
-    }
     const activeToken = tokenRef.current;
     if (activeToken && !headers.has('Authorization')) {
       headers.set('Authorization', `Bearer ${activeToken}`);
     }
-    const res = await fetch(url, { ...init, credentials: 'same-origin', headers });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
-    }
-    return data as T;
+    return safeFetchJson<T>(url, { ...init, headers });
   }, []);
 
   const applyServerOrFirestoreLocationState = useCallback(
@@ -369,9 +360,18 @@ export const MisuProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (activeToken) headers.Authorization = `Bearer ${activeToken}`;
 
       let bootedUser: UserProfile | null = null;
-      const bootRes = await fetch('/api/bootstrap', { headers, credentials: 'same-origin' });
-      if (bootRes.ok) {
-        const boot = await bootRes.json();
+      const bootRes = await apiRequest<{
+        providers?: Provider[];
+        slotOccupancy?: SlotOccupancy[];
+        holds?: (SlotHold & { isMine?: boolean })[];
+        settings?: PlatformSettings;
+        seedDemoEnabled?: boolean;
+        gatewayTestMode?: boolean;
+        user?: UserProfile | null;
+        superAdminVerified?: boolean;
+      }>('/api/bootstrap', { headers });
+      if (bootRes.ok && bootRes.data) {
+        const boot = bootRes.data;
         setProviders(boot.providers || []);
         setSlotOccupancy(boot.slotOccupancy || []);
         setHolds(boot.holds || []);
@@ -379,7 +379,7 @@ export const MisuProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setSeedDemoEnabled(Boolean(boot.seedDemoEnabled));
         setGatewayTestMode(boot.gatewayTestMode !== false);
         if (boot.user) {
-          bootedUser = boot.user as UserProfile;
+          bootedUser = boot.user;
           setUser(bootedUser);
           setSuperAdminVerified(Boolean(boot.superAdminVerified));
         } else if (!activeToken) {
@@ -389,9 +389,17 @@ export const MisuProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (activeToken || bootedUser) {
-        const meRes = await fetch('/api/account/me', { headers, credentials: 'same-origin' });
-        if (meRes.ok) {
-          const me = await meRes.json();
+        const meRes = await apiRequest<{
+          user: UserProfile;
+          appointments?: Appointment[];
+          reports?: TestReport[];
+          applications?: ProviderApplication[];
+          notifications?: AppNotification[];
+          locationState?: UserLocationState | null;
+          superAdminVerified?: boolean;
+        }>('/api/account/me', { headers });
+        if (meRes.ok && meRes.data) {
+          const me = meRes.data;
           setUser(me.user);
           setMyAppointments(me.appointments || []);
           setMyReports(me.reports || []);
@@ -399,7 +407,7 @@ export const MisuProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setMyNotifications(me.notifications || []);
           setSuperAdminVerified(Boolean(me.superAdminVerified));
           if (me.locationState) {
-            applyServerOrFirestoreLocationState(me.locationState as UserLocationState);
+            applyServerOrFirestoreLocationState(me.locationState);
           } else if (auth.currentUser?.uid) {
             const fbState = await loadFirebaseLocationState(auth.currentUser.uid);
             if (fbState) {
@@ -444,24 +452,26 @@ export const MisuProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } catch {
         // fallback cleanly without token if offline
       }
-      const res = await fetch('/api/auth/firebase-sync', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          uid: fbUser.uid,
-          email: fbUser.email,
-          fullName: fbUser.displayName || 'Misu Patient',
-          idToken,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Unable to sync Google session.');
-      tokenRef.current = data.token;
-      setToken(data.token);
-      setUser(data.user);
+      const res = await apiRequest<{ token: string; user: UserProfile; error?: string }>(
+        '/api/auth/firebase-sync',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            uid: fbUser.uid,
+            email: fbUser.email,
+            fullName: fbUser.displayName || 'Misu Patient',
+            idToken,
+          }),
+        }
+      );
+      if (!res.ok || !res.data?.token) {
+        throw new Error(res.error || 'Unable to sync Google session.');
+      }
+      tokenRef.current = res.data.token;
+      setToken(res.data.token);
+      setUser(res.data.user);
       setSuperAdminVerified(false);
-      await refreshAll(data.token);
+      await refreshAll(res.data.token);
     },
     [refreshAll]
   );
@@ -483,14 +493,10 @@ export const MisuProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const loginDemo = useCallback(
     async (persona: 'patient' | 'provider') => {
-      const res = await fetch('/api/auth/demo-login', {
+      const data = await safeFetchJson<{ token: string; user: UserProfile }>('/api/auth/demo-login', {
         method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ persona }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Demo login failed.');
       setSession(data.token, data.user, false);
     },
     [setSession]
@@ -506,7 +512,7 @@ export const MisuProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setMyApplications([]);
     setMyNotifications([]);
     try {
-      await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+      await apiRequest('/api/auth/logout', { method: 'POST' });
     } catch {
       // ignore
     }

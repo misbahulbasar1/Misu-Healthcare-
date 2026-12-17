@@ -27,6 +27,7 @@ import type {
 } from '../types/misu';
 import { formatLocationLabel } from '../utils/location';
 import { getProviderStartingFee, haversineDistanceKm } from '../utils/slots';
+import { apiRequest } from '../utils/api';
 import { LocationPicker } from './LocationPicker';
 
 interface MapViewProps {
@@ -357,15 +358,14 @@ export const MapView: React.FC<MapViewProps> = ({
     setDiscoverLoading(true);
     setSearchCenter({ lat, lng });
     try {
-      const res = await fetch(
+      const res = await apiRequest<PlaceDiscoveryResponse>(
         `/api/places/discover?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(
           lng
         )}&radiusKm=${radiusKm}`
       );
-      if (res.ok) {
-        const data = (await res.json()) as PlaceDiscoveryResponse;
-        setDiscovery(data);
-        if (data.quotaExceeded) {
+      if (res.ok && res.data) {
+        setDiscovery(res.data);
+        if (res.data.quotaExceeded) {
           window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
         }
       }

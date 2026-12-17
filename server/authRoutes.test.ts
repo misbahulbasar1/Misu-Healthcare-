@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { after, before, describe, it } from 'node:test';
-import express from 'express';
 
 process.env.MISU_NO_LISTEN = '1';
 process.env.NODE_ENV = 'test';
 
-const { createApiRouter } = await import('../server.ts');
+const { createBackendApp } = await import('../server.ts');
+const { default: vercelHandler } = await import('../api/index.ts');
 
 let baseUrl = '';
 let server: http.Server;
@@ -24,9 +24,7 @@ function makeFakeJwt(payload: Record<string, unknown>): string {
 
 describe('Auth routes & cookie session lifecycle', () => {
   before(async () => {
-    const app = express();
-    app.use(express.json());
-    app.use('/api', createApiRouter());
+    const app = createBackendApp();
     await new Promise<void>((resolve) => {
       server = app.listen(0, '127.0.0.1', () => {
         const addr = server.address();
@@ -188,5 +186,49 @@ describe('Auth routes & cookie session lifecycle', () => {
       body: JSON.stringify({ email, password: 'GooglePass@123' }),
     });
     assert.equal(pwLoginRes.status, 200);
+  });
+
+  it('always returns JSON on 404/malformed JSON, supports CORS, and rewrites Vercel __misu_path routes', async () => {
+    // Unmatched API route returns JSON 404 (never plain text)
+    const notFoundRes = await fetch(`${baseUrl}/api/non-existent-endpoint`);
+    assert.equal(notFoundRes.status, 404);
+    assert.match(notFoundRes.headers.get('content-type') || '', /application\/json/);
+    const notFoundJson = await notFoundRes.json();
+    assert.equal(notFoundJson.code, 'API_ROUTE_NOT_FOUND');
+
+    // Malformed JSON request body returns JSON 400 (never HTML)
+    const badJsonRes = await fetch(`${baseUrl}/api/auth/login-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{bad-json',
+    });
+    assert.equal(badJsonRes.status, 400);
+    assert.match(badJsonRes.headers.get('content-type') || '', /application\/json/);
+    const badJsonBody = await badJsonRes.json();
+    assert.ok(badJsonBody.error);
+
+    // CORS preflight allows deployed misuhealthcare.vercel.app origin
+    const preflightRes = await fetch(`${baseUrl}/api/auth/login-password`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://misuhealthcare.vercel.app' },
+    });
+    assert.equal(preflightRes.status, 204);
+    assert.equal(preflightRes.headers.get('access-control-allow-origin'), 'https://misuhealthcare.vercel.app');
+    assert.equal(preflightRes.headers.get('access-control-allow-credentials'), 'true');
+
+    // Vercel serverless handler rewrites ?__misu_path=... cleanly
+    const vercelServer = http.createServer((req, res) => vercelHandler(req, res));
+    await new Promise<void>((resolve) => vercelServer.listen(0, '127.0.0.1', resolve));
+    try {
+      const addr = vercelServer.address();
+      const vBase = addr && typeof addr === 'object' ? `http://127.0.0.1:${addr.port}` : '';
+      const vRes = await fetch(`${vBase}/api/index?__misu_path=bootstrap`);
+      assert.equal(vRes.status, 200);
+      assert.match(vRes.headers.get('content-type') || '', /application\/json/);
+      const vJson = await vRes.json();
+      assert.ok(Array.isArray(vJson.providers));
+    } finally {
+      await new Promise<void>((resolve) => vercelServer.close(() => resolve()));
+    }
   });
 });

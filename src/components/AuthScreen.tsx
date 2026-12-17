@@ -19,6 +19,8 @@ import { AnimatePresence, motion } from 'motion/react';
 import { ASSET_IMAGES } from '../data/seed';
 import { useMisu } from '../context/MisuContext';
 import { isValidEmail, normalizeEmail, validatePasswordPolicy } from '../utils/authValidation';
+import { apiRequest } from '../utils/api';
+import type { UserProfile } from '../types/misu';
 import { PasswordStrengthFields } from './PasswordStrengthFields';
 
 type AuthStep = 'entry' | 'otp' | 'register' | 'forgot';
@@ -117,29 +119,32 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onOpenSuperAdmin }) => {
 
     setLoading(true);
     try {
-      const res = await fetch('/api/auth/request-otp', {
+      const res = await apiRequest<{
+        code?: string;
+        error?: string;
+        resendAfterSec?: number;
+        previewOtp?: string | null;
+      }>('/api/auth/request-otp', {
         method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: trimmed, purpose }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = res.data || {};
 
       if (!res.ok) {
-        if (purpose === 'register' && data.code === 'EMAIL_ALREADY_REGISTERED') {
+        if (purpose === 'register' && (res.code === 'EMAIL_ALREADY_REGISTERED' || data.code === 'EMAIL_ALREADY_REGISTERED')) {
           setIsNewAccountMode(false);
           setLoginMethod('password');
           setStep('entry');
           setInfo('This email is already registered. Sign in with your password, Email OTP, or Google.');
           return;
         }
-        if (purpose === 'login' && data.code === 'EMAIL_NOT_REGISTERED') {
+        if (purpose === 'login' && (res.code === 'EMAIL_NOT_REGISTERED' || data.code === 'EMAIL_NOT_REGISTERED')) {
           setErrorCode('EMAIL_NOT_REGISTERED');
-          setError(data.error || 'No account found with this email.');
+          setError(res.error || data.error || 'No account found with this email.');
           return;
         }
-        setErrorCode(typeof data.code === 'string' ? data.code : null);
-        throw new Error(data.error || 'Could not send OTP email. Please try again.');
+        setErrorCode(res.code || (typeof data.code === 'string' ? data.code : null));
+        throw new Error(res.error || data.error || 'Could not send OTP email. Please try again.');
       }
 
       setResendSeconds(data.resendAfterSec || 30);
@@ -159,7 +164,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onOpenSuperAdmin }) => {
         );
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to send OTP email.');
+      setError(err instanceof Error ? err.message : 'Server not reachable. Failed to send OTP email.');
     } finally {
       setLoading(false);
     }
@@ -180,18 +185,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onOpenSuperAdmin }) => {
 
     setLoading(true);
     try {
-      const res = await fetch('/api/auth/login-password', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: trimmed, password }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setErrorCode(typeof data.code === 'string' ? data.code : null);
-        throw new Error(data.error || 'Invalid email or password.');
+      const res = await apiRequest<{ token: string; user: UserProfile; code?: string; error?: string }>(
+        '/api/auth/login-password',
+        {
+          method: 'POST',
+          body: JSON.stringify({ email: trimmed, password }),
+        }
+      );
+      if (!res.ok || !res.data?.token) {
+        setErrorCode(res.code || (typeof res.data?.code === 'string' ? res.data.code : null));
+        throw new Error(res.error || 'Invalid email or password.');
       }
-      setSession(data.token, data.user, false);
+      setSession(res.data.token, res.data.user, false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to sign in.');
     } finally {
@@ -209,28 +214,35 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onOpenSuperAdmin }) => {
     }
     setLoading(true);
     try {
-      const res = await fetch('/api/auth/verify-otp', {
+      const res = await apiRequest<{
+        status?: string;
+        token?: string;
+        user?: UserProfile;
+        registrationToken?: string;
+        code?: string;
+        error?: string;
+      }>('/api/auth/verify-otp', {
         method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: normalizeEmail(email),
           otp: otp.trim(),
           purpose: otpPurpose,
         }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setErrorCode(typeof data.code === 'string' ? data.code : null);
-        throw new Error(data.error || 'OTP verification failed.');
+      if (!res.ok || !res.data) {
+        setErrorCode(res.code || (typeof res.data?.code === 'string' ? res.data.code : null));
+        throw new Error(res.error || 'OTP verification failed.');
       }
+      const data = res.data;
 
-      if (data.status === 'logged_in') {
+      if (data.status === 'logged_in' && data.token && data.user) {
         setSession(data.token, data.user, false);
-      } else if (data.status === 'needs_registration') {
+      } else if (data.status === 'needs_registration' && data.registrationToken) {
         setRegistrationToken(data.registrationToken);
         setStep('register');
         setInfo('Email verified! Complete your profile details and create a password.');
+      } else {
+        throw new Error('Unexpected response while verifying OTP.');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Verification failed.');
@@ -260,25 +272,25 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onOpenSuperAdmin }) => {
 
     setLoading(true);
     try {
-      const res = await fetch('/api/auth/register', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          registrationToken,
-          fullName: regFields.fullName.trim(),
-          dob: regFields.dob,
-          phone: regFields.phone.trim(),
-          password: regFields.password,
-          confirmPassword: regFields.confirmPassword,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setErrorCode(typeof data.code === 'string' ? data.code : null);
-        throw new Error(data.error || 'Registration failed.');
+      const res = await apiRequest<{ token: string; user: UserProfile; code?: string; error?: string }>(
+        '/api/auth/register',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            registrationToken,
+            fullName: regFields.fullName.trim(),
+            dob: regFields.dob,
+            phone: regFields.phone.trim(),
+            password: regFields.password,
+            confirmPassword: regFields.confirmPassword,
+          }),
+        }
+      );
+      if (!res.ok || !res.data?.token) {
+        setErrorCode(res.code || (typeof res.data?.code === 'string' ? res.data.code : null));
+        throw new Error(res.error || 'Registration failed.');
       }
-      setSession(data.token, data.user, false);
+      setSession(res.data.token, res.data.user, false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Registration failed.');
     } finally {
@@ -296,20 +308,19 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onOpenSuperAdmin }) => {
     }
     setLoading(true);
     try {
-      const res = await fetch('/api/auth/verify-otp', {
+      const res = await apiRequest<{ resetToken?: string; error?: string }>('/api/auth/verify-otp', {
         method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: normalizeEmail(email),
           otp: otp.trim(),
           purpose: 'forgot_password',
         }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Invalid or expired OTP.');
+      if (!res.ok || !res.data?.resetToken) {
+        throw new Error(res.error || 'Invalid or expired OTP.');
+      }
 
-      setResetToken(data.resetToken);
+      setResetToken(res.data.resetToken);
       setOtp('');
       setPreviewOtp(null);
       setForgotSubStep('new_password');
@@ -337,18 +348,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onOpenSuperAdmin }) => {
 
     setLoading(true);
     try {
-      const res = await fetch('/api/auth/reset-password', {
+      const res = await apiRequest<{ success?: boolean; error?: string }>('/api/auth/reset-password', {
         method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           resetToken,
           newPassword,
           confirmPassword: confirmNewPassword,
         }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Password reset failed.');
+      if (!res.ok) throw new Error(res.error || 'Password reset failed.');
 
       setStep('entry');
       setIsNewAccountMode(false);

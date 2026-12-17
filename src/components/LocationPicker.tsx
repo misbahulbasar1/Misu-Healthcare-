@@ -35,6 +35,7 @@ import {
   type GoogleAddressComponentLike,
   type PlacePredictionItem,
 } from '../utils/location';
+import { apiRequest } from '../utils/api';
 
 export interface LocationPickerProps {
   /** 'discover' for Home/Map patient discovery, 'provider' for clinic/hospital registration */
@@ -465,16 +466,15 @@ export const LocationPicker: React.FC<LocationPickerProps> = ({
     ): Promise<LocationSelection> => {
       setReversingPin(true);
       try {
-        const res = await fetch(
+        const res = await apiRequest<{ quotaExceeded?: boolean; location?: LocationSelection }>(
           `/api/location/reverse-geocode?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`
         );
-        const data = await res.json();
-        if (data?.quotaExceeded) {
+        if (res.data?.quotaExceeded) {
           window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
         }
-        if (res.ok && data?.location) {
+        if (res.ok && res.data?.location) {
           return {
-            ...(data.location as LocationSelection),
+            ...res.data.location,
             level: draftLocation.level || 'city',
             source: opts?.source || 'pin',
             isApproximate: opts?.isApproximate,
@@ -565,25 +565,22 @@ export const LocationPicker: React.FC<LocationPickerProps> = ({
       setSearchLoading(true);
       setSearchSourceLabel('osm');
       try {
-        const res = await fetch(
+        const res = await apiRequest<{ quotaExceeded?: boolean; results?: LocationSelection[] }>(
           `/api/location/search?q=${encodeURIComponent(trimmed)}&lat=${draftLocation.lat}&lng=${draftLocation.lng}`
         );
-        const data = await res.json();
-        if (data?.quotaExceeded) {
+        if (res.data?.quotaExceeded) {
           window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
         }
-        if (!cancelled && res.ok && Array.isArray(data?.results)) {
-          const items: PlacePredictionItem[] = (data.results as LocationSelection[]).map(
-            (loc, idx) => ({
-              id: loc.placeId || `osm_${idx}_${loc.lat}_${loc.lng}`,
-              source: 'osm',
-              primaryText: loc.area && loc.area !== loc.city ? loc.area : loc.city,
-              secondaryText: loc.address || `${loc.district}, ${loc.state}`,
-              fullText: loc.displayName || formatLocationLabel(loc.area, loc.city, loc.state),
-              placeId: loc.placeId,
-              resolvedLocation: loc,
-            })
-          );
+        if (!cancelled && res.ok && Array.isArray(res.data?.results)) {
+          const items: PlacePredictionItem[] = res.data.results.map((loc, idx) => ({
+            id: loc.placeId || `osm_${idx}_${loc.lat}_${loc.lng}`,
+            source: 'osm',
+            primaryText: loc.area && loc.area !== loc.city ? loc.area : loc.city,
+            secondaryText: loc.address || `${loc.district}, ${loc.state}`,
+            fullText: loc.displayName || formatLocationLabel(loc.area, loc.city, loc.state),
+            placeId: loc.placeId,
+            resolvedLocation: loc,
+          }));
           setPredictions(items);
         }
       } catch {
@@ -656,12 +653,11 @@ export const LocationPicker: React.FC<LocationPickerProps> = ({
       } catch {
         // Fall back to server Photon/Places lookup for the text
         try {
-          const res = await fetch(
+          const res = await apiRequest<{ results?: LocationSelection[] }>(
             `/api/location/search?q=${encodeURIComponent(item.fullText)}&lat=${draftLocation.lat}&lng=${draftLocation.lng}`
           );
-          const data = await res.json();
-          if (Array.isArray(data?.results) && data.results[0]) {
-            chosen = data.results[0] as LocationSelection;
+          if (res.ok && Array.isArray(res.data?.results) && res.data.results[0]) {
+            chosen = res.data.results[0];
           }
         } catch {
           // ignore

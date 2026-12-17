@@ -28,6 +28,7 @@ import type {
 } from '../types/misu';
 import { getProviderStartingFee, haversineDistanceKm, rankProviders } from '../utils/slots';
 import { formatLocationLabel } from '../utils/location';
+import { apiRequest } from '../utils/api';
 import { LocationPicker } from './LocationPicker';
 
 interface HomeViewProps {
@@ -94,17 +95,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
     setDiscoverLoading(true);
     setNearbyVisibleCount(9);
 
-    fetch(
+    apiRequest<PlaceDiscoveryResponse>(
       `/api/places/discover?lat=${encodeURIComponent(location.lat)}&lng=${encodeURIComponent(
         location.lng
       )}&radiusKm=10`,
       { signal: controller.signal }
     )
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: PlaceDiscoveryResponse | null) => {
-        if (!controller.signal.aborted && data) {
-          setDiscovery(data);
-          if (data.quotaExceeded) {
+      .then((res) => {
+        if (!controller.signal.aborted && res.ok && res.data) {
+          setDiscovery(res.data);
+          if (res.data.quotaExceeded) {
             window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
           }
         }

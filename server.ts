@@ -4,7 +4,6 @@ import path from 'node:path';
 import bcrypt from 'bcryptjs';
 import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { createServer as createViteServer } from 'vite';
 import {
   sendAppointmentConfirmationEmail,
   sendAppointmentReminderEmail,
@@ -94,10 +93,11 @@ import { validateUpiId } from './src/utils/payment.ts';
 
 dotenv.config();
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT || '3000');
 const OWNER_EMAIL = (process.env.SUPER_ADMIN_EMAIL || SUPER_ADMIN_EMAIL).trim().toLowerCase();
-const IS_PROD = process.env.NODE_ENV === 'production';
-const DATA_DIR = path.resolve(process.cwd(), '.data');
+const IS_VERCEL = process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV);
+const IS_PROD = process.env.NODE_ENV === 'production' || IS_VERCEL;
+const DATA_DIR = IS_VERCEL ? path.join('/tmp', 'misu-data') : path.resolve(process.cwd(), '.data');
 const STORE_FILE = path.join(DATA_DIR, 'misu-store.json');
 const SECRET_FILE = path.join(DATA_DIR, 'misu-session.key');
 const PERSIST_ENABLED = process.env.MISU_NO_LISTEN !== '1';
@@ -374,7 +374,9 @@ function persistStoreToDisk() {
   }
 }
 
-const otpSecurity = new OtpSecurityStore(process.env.OTP_SECRET || SESSION_SECRET);
+const otpSecurity = new OtpSecurityStore(
+  process.env.OTP_SECRET || process.env.OTP_PEPPER || SESSION_SECRET
+);
 const rateLimits = new Map<string, { count: number; resetAt: number }>();
 
 function checkRateLimit(key: string, maxCount: number, windowMs: number): boolean {
@@ -3262,40 +3264,148 @@ function createApiRouter(): express.Router {
     res.json({ settings: store.settings });
   });
 
-  // Periodic background reminder check every 60s
-  if (process.env.MISU_NO_LISTEN !== '1') {
+  // Periodic background reminder check every 60s (disabled in serverless / test mode)
+  if (process.env.MISU_NO_LISTEN !== '1' && !IS_VERCEL) {
     setInterval(() => {
       runReminderSweep();
     }, 60_000).unref();
   }
 
+  // Always return JSON for unmatched /api/* endpoints
+  router.use((req: Request, res: Response) => {
+    res.status(404).json({
+      error: 'API route not found.',
+      code: 'API_ROUTE_NOT_FOUND',
+      path: req.originalUrl,
+    });
+  });
+
+  // Always return JSON for unexpected API errors
+  router.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const status =
+      typeof err === 'object' &&
+      err !== null &&
+      'status' in err &&
+      typeof (err as { status?: unknown }).status === 'number'
+        ? (err as { status: number }).status
+        : 500;
+    const message =
+      err instanceof SyntaxError
+        ? 'Invalid JSON request body.'
+        : err instanceof Error && err.message
+        ? err.message
+        : 'Internal server error.';
+    if (!IS_PROD) {
+      console.error('[Misu API Error]', err);
+    }
+    res.status(status).json({ error: message, code: 'SERVER_ERROR' });
+  });
+
   return router;
 }
 
-export { createApiRouter };
+function getAllowedCorsOrigins(): string[] {
+  const raw = [
+    process.env.APP_URL || '',
+    process.env.CORS_ORIGINS || '',
+    'https://misuhealthcare.vercel.app',
+  ]
+    .join(',')
+    .split(',')
+    .map((s) => s.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+  return Array.from(new Set(raw));
+}
 
-async function startServer() {
+function isOriginAllowed(origin: string | undefined): boolean {
+  if (!origin) return false;
+  const clean = origin.replace(/\/+$/, '');
+  const allowlist = getAllowedCorsOrigins();
+  if (allowlist.includes('*') || allowlist.includes(clean)) return true;
+  if (/^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.vercel\.app$/i.test(clean)) return true;
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(clean)) return true;
+  return false;
+}
+
+function createBackendApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
 
-  // Baseline security headers (omit X-Frame-Options so AI Studio iframe preview works)
-  app.use((_req, res, next) => {
+  // Baseline security headers & CORS support (omit X-Frame-Options so AI Studio iframe preview works)
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+    if (origin && isOriginAllowed(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
     next();
   });
 
-  app.use(
-    express.json({
-      limit: '6mb',
-      verify: (req: Request & { rawBody?: Buffer }, _res, buf) => {
-        req.rawBody = buf;
-      },
-    })
-  );
+  const jsonParser = express.json({
+    limit: '6mb',
+    verify: (req: Request & { rawBody?: Buffer }, _res, buf) => {
+      req.rawBody = buf;
+    },
+  });
+
+  // On Vercel @vercel/node, req.body may already be parsed before reaching Express
+  app.use((req: Request & { rawBody?: Buffer }, res: Response, next: NextFunction) => {
+    if (req.body !== undefined && req.readableEnded) {
+      if (!req.rawBody && typeof req.body === 'object') {
+        try {
+          req.rawBody = Buffer.from(JSON.stringify(req.body));
+        } catch {
+          // ignore
+        }
+      }
+      next();
+      return;
+    }
+    jsonParser(req, res, next);
+  });
+
   app.use('/api', createApiRouter());
 
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (req.path.startsWith('/api')) {
+      const status =
+        typeof err === 'object' &&
+        err !== null &&
+        'status' in err &&
+        typeof (err as { status?: unknown }).status === 'number'
+          ? (err as { status: number }).status
+          : 400;
+      const msg =
+        err instanceof SyntaxError
+          ? 'Invalid JSON request payload.'
+          : err instanceof Error && err.message
+          ? err.message
+          : 'API request failed.';
+      res.status(status).json({ error: msg, code: 'BAD_REQUEST' });
+      return;
+    }
+    next(err);
+  });
+
+  return app;
+}
+
+export { createApiRouter, createBackendApp };
+
+async function startServer() {
+  const app = createBackendApp();
+
   if (!IS_PROD) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -3314,6 +3424,6 @@ async function startServer() {
   });
 }
 
-if (process.env.MISU_NO_LISTEN !== '1') {
+if (process.env.MISU_NO_LISTEN !== '1' && !IS_VERCEL) {
   void startServer();
 }
