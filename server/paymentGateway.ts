@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { PayerKycStatus } from '../src/types/misu';
+import type { PayerKycStatus } from '../src/types/misu.js';
 
 /**
  * Swappable Payment Gateway Abstraction (Razorpay Route / Split Settlement).

@@ -5,8 +5,8 @@ import { after, before, describe, it } from 'node:test';
 process.env.MISU_NO_LISTEN = '1';
 process.env.NODE_ENV = 'test';
 
-const { createBackendApp } = await import('../server.ts');
-const { default: vercelHandler } = await import('../api/index.ts');
+const { createBackendApp } = await import('../server.js');
+const { default: vercelHandler } = await import('../api/index.js');
 
 let baseUrl = '';
 let server: http.Server;

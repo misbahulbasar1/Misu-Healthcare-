@@ -1,4 +1,4 @@
-import type { NearbyPlace, PlaceDiscoveryResponse, Provider } from '../src/types/misu';
+import type { NearbyPlace, PlaceDiscoveryResponse, Provider } from '../src/types/misu.js';
 
 const FIELD_MASK = [
   'places.id',

@@ -1,6 +1,6 @@
-import type { LocationSelection, SavedPlace, SavedPlaceLabel, ViewportBounds } from '../types/misu';
-import { INDIA_LOCATIONS } from '../data/seed';
-import { haversineDistanceKm } from './slots';
+import type { LocationSelection, SavedPlace, SavedPlaceLabel, ViewportBounds } from '../types/misu.js';
+import { INDIA_LOCATIONS } from '../data/seed.js';
+import { haversineDistanceKm } from './slots.js';
 
 export interface PlacePredictionItem {
   id: string;

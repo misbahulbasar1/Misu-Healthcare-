@@ -6,7 +6,7 @@ import {
   checkCancellationEligibility,
   formatIstDateTime,
   parseAppointmentStartIstMs,
-} from './cancellation.ts';
+} from './cancellation.js';
 
 test('exposes 15-minute hold and 2-hour cancellation refund constants', () => {
   assert.equal(SLOT_HOLD_DURATION_MS, 15 * 60 * 1000);

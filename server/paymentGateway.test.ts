@@ -10,7 +10,7 @@ import {
   maskPan,
   validateBankDetails,
   verifyRazorpayWebhookSignature,
-} from './paymentGateway.ts';
+} from './paymentGateway.js';
 
 test('calculates exact 5% commission deducted from provider share with zero extra charge to patient', () => {
   const split = calculateCommissionSplit(500, 5);

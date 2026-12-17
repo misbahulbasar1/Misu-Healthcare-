@@ -6,9 +6,9 @@ import type {
   Provider,
   ProviderApplication,
   TestReport,
-} from '../types/misu';
-import { formatIstDateTime } from '../utils/cancellation';
-import { computeSlotEstimatedTime } from '../utils/slots';
+} from '../types/misu.js';
+import { formatIstDateTime } from '../utils/cancellation.js';
+import { computeSlotEstimatedTime } from '../utils/slots.js';
 
 export const ASSET_IMAGES = {
   heroBanner: '/src/assets/images/hero_clinic_banner_1797261517711.jpg',

@@ -1,5 +1,5 @@
 import nodemailer from 'nodemailer';
-import type { OtpPurpose } from './otpSecurity.ts';
+import type { OtpPurpose } from './otpSecurity.js';
 
 export type EmailProviderName = 'resend' | 'brevo' | 'sendgrid' | 'smtp' | 'none';
 

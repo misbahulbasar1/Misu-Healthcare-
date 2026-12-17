@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { parseSafeResponse, resolveApiUrl } from './api.ts';
+import { parseSafeResponse, resolveApiUrl } from './api.js';
 
 describe('API URL resolution & safe response parsing', () => {
   it('resolves relative API URLs by default and external base URLs without trailing slash duplication', () => {

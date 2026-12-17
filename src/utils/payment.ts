@@ -1,4 +1,4 @@
-import type { Appointment } from '../types/misu';
+import type { Appointment } from '../types/misu.js';
 
 /**
  * Isolated External UPI Payment Module (Section 7.4).

@@ -1,4 +1,4 @@
-import type { Appointment, Doctor, Provider, RankingMode, SlotHold } from '../types/misu';
+import type { Appointment, Doctor, Provider, RankingMode, SlotHold } from '../types/misu.js';
 
 export interface SlotItem {
   slotNumber: number;

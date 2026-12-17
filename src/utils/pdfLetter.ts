@@ -1,7 +1,7 @@
 import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
-import type { Appointment, TestReport } from '../types/misu';
-import { formatIstDateTime } from './cancellation';
+import type { Appointment, TestReport } from '../types/misu.js';
+import { formatIstDateTime } from './cancellation.js';
 
 export async function generateQrDataUrl(payload: string): Promise<string> {
   return QRCode.toDataURL(payload, {

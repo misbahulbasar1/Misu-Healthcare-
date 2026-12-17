@@ -10,8 +10,8 @@ import {
   sendOtpEmail,
   sendPasswordChangedEmail,
   sendRefundNotificationEmail,
-} from './server/emailService.ts';
-import { OtpSecurityStore, type OtpPurpose } from './server/otpSecurity.ts';
+} from './server/emailService.js';
+import { OtpSecurityStore, type OtpPurpose } from './server/otpSecurity.js';
 import {
   buildDynamicUpiUri,
   calculateCommissionSplit,
@@ -24,13 +24,13 @@ import {
   maskPan,
   validateBankDetails,
   verifyRazorpayWebhookSignature,
-} from './server/paymentGateway.ts';
-import { discoverPlacesAround } from './server/placesDiscovery.ts';
+} from './server/paymentGateway.js';
+import { discoverPlacesAround } from './server/placesDiscovery.js';
 import {
   INITIAL_DAKSHIN_DINAJPUR_DOCTORS,
   INITIAL_DAKSHIN_DINAJPUR_FACILITIES,
   computeDakshinDinajpurCoverage,
-} from './src/data/dakshinDinajpurDirectory.ts';
+} from './src/data/dakshinDinajpurDirectory.js';
 import {
   createSeedApplications,
   createSeedAppointments,
@@ -41,8 +41,8 @@ import {
   INDIA_LOCATIONS,
   isDemoSeedEnabled,
   SUPER_ADMIN_EMAIL,
-} from './src/data/seed.ts';
-import { isValidEmail, normalizeEmail, validatePasswordPolicy } from './src/utils/authValidation.ts';
+} from './src/data/seed.js';
+import { isValidEmail, normalizeEmail, validatePasswordPolicy } from './src/utils/authValidation.js';
 import type {
   AppNotification,
   Appointment,
@@ -63,22 +63,22 @@ import type {
   UserLocationState,
   UserProfile,
   UserRole,
-} from './src/types/misu.ts';
+} from './src/types/misu.js';
 import {
   CANCELLATION_REFUND_CUTOFF_MS,
   SLOT_HOLD_DURATION_MS,
   checkCancellationEligibility,
   formatIstDateTime,
   parseAppointmentStartIstMs,
-} from './src/utils/cancellation.ts';
-import { generateDemoReportPdfBuffer } from './src/utils/pdfLetter.ts';
+} from './src/utils/cancellation.js';
+import { generateDemoReportPdfBuffer } from './src/utils/pdfLetter.js';
 import {
   computeSlotEstimatedTime,
   generateDoctorDaySlots,
   getBookingWindowDates,
   toISODate,
   validateScheduleLimitUpdate,
-} from './src/utils/slots.ts';
+} from './src/utils/slots.js';
 import {
   findNearestSeedLocation,
   formatLocationLabel,
@@ -88,8 +88,8 @@ import {
   type GoogleAddressComponentLike,
   type NominatimReversePayload,
   type PhotonGeoFeature,
-} from './src/utils/location.ts';
-import { validateUpiId } from './src/utils/payment.ts';
+} from './src/utils/location.js';
+import { validateUpiId } from './src/utils/payment.js';
 
 dotenv.config();
 
@@ -3405,7 +3405,8 @@ async function startServer() {
   const app = createBackendApp();
 
   if (!IS_PROD) {
-    const { createServer: createViteServer } = await import('vite');
+    const vitePkg = 'vite';
+    const { createServer: createViteServer } = await import(vitePkg);
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

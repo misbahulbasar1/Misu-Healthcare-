@@ -5,7 +5,7 @@ import {
   INITIAL_DAKSHIN_DINAJPUR_DOCTORS,
   INITIAL_DAKSHIN_DINAJPUR_FACILITIES,
   computeDakshinDinajpurCoverage,
-} from '../src/data/dakshinDinajpurDirectory.ts';
+} from '../src/data/dakshinDinajpurDirectory.js';
 
 test('covers both subdivisions and all 11 blocks/municipalities of Dakshin Dinajpur', () => {
   const coverage = computeDakshinDinajpurCoverage(

@@ -1,8 +1,8 @@
 import { createRoot } from 'react-dom/client';
-import App from './App.tsx';
+import App from './App';
 import './index.css';
-import { ErrorBoundary } from './components/ErrorBoundary.tsx';
-import { MisuProvider } from './context/MisuContext.tsx';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { MisuProvider } from './context/MisuContext';
 
 // Google Maps Platform Demo Key Tier 1 Quota Detection (must register before React mounts)
 declare global {

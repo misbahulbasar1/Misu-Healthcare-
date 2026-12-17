@@ -3,7 +3,7 @@ import type {
   DirectoryDoctor,
   DirectoryFacility,
   Provider,
-} from '../types/misu';
+} from '../types/misu.js';
 
 export const DAKSHIN_DINAJPUR_BLOCKS: Array<{
   blockOrTown: string;

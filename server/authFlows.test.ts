@@ -12,7 +12,7 @@ delete process.env.RESEND_API_KEY;
 delete process.env.BREVO_API_KEY;
 delete process.env.SENDGRID_API_KEY;
 
-const { createApiRouter } = await import('../server.ts');
+const { createApiRouter } = await import('../server.js');
 
 async function startTestApp() {
   const app = express();
