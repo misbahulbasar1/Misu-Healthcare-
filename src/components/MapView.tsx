@@ -341,7 +341,7 @@ export const MapView: React.FC<MapViewProps> = ({
 
   const [selectedPin, setSelectedPin] = useState<UnifiedMapPin | null>(null);
   const [showFilterBar, setShowFilterBar] = useState(false);
-  const [visibleCount, setVisibleCount] = useState(12);
+  const [visibleCount, setVisibleCount] = useState(18);
   const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
   const [pickerState, setPickerState] = useState<{
     open: boolean;
@@ -383,7 +383,7 @@ export const MapView: React.FC<MapViewProps> = ({
     setActiveViewport(location.viewportBounds);
     setCameraZoom(location.area && location.area !== location.city ? 14 : 12);
     setCameraSyncTick((t) => t + 1);
-    setVisibleCount(12);
+    setVisibleCount(18);
     void runDiscovery(location.lat, location.lng, 10);
   }, [location.lat, location.lng, location.viewportBounds, location.area, location.city, runDiscovery]);
 
@@ -630,8 +630,8 @@ export const MapView: React.FC<MapViewProps> = ({
                 Searching a wider area…
               </span>
             )}
-            {(discovery?.source === 'osm' || useOsmFallback) && (
-              <span>© OpenStreetMap contributors</span>
+            {(discovery?.source === 'osm' || discovery?.source === 'directory' || useOsmFallback) && (
+              <span>{discovery?.attribution || '© OpenStreetMap contributors'}</span>
             )}
           </div>
         </div>
@@ -946,13 +946,20 @@ export const MapView: React.FC<MapViewProps> = ({
         </div>
 
         {allPins.length > visibleCount && (
-          <div className="flex justify-center pt-1">
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
             <button
               type="button"
-              onClick={() => setVisibleCount((c) => c + 12)}
+              onClick={() => setVisibleCount((c) => c + 18)}
               className="px-5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-800 dark:text-slate-200 hover:border-teal-500 cursor-pointer"
             >
               Load more ({allPins.length - visibleCount} more)
+            </button>
+            <button
+              type="button"
+              onClick={() => setVisibleCount(allPins.length)}
+              className="px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-xs font-bold text-white cursor-pointer"
+            >
+              Show all ({allPins.length})
             </button>
           </div>
         )}
@@ -960,9 +967,9 @@ export const MapView: React.FC<MapViewProps> = ({
 
       <p className="text-[11px] text-slate-400 flex items-center justify-between flex-wrap gap-2">
         <span>
-          {(discovery?.source === 'osm' || useOsmFallback)
-            ? '© OpenStreetMap contributors · OpenStreetMap Overpass & Leaflet fallback active.'
-            : 'Map & place discovery powered by Google Maps Platform (with OpenStreetMap fallback).'}
+          {(discovery?.source === 'osm' || discovery?.source === 'directory' || useOsmFallback)
+            ? `${discovery?.attribution || '© OpenStreetMap contributors'} · OpenStreetMap & verified public hospital directory active.`
+            : 'Map & place discovery powered by Google Maps Platform (with OpenStreetMap & verified directory fallback).'}
         </span>
         <a
           href="https://cloud.google.com/maps-platform/terms?utm_campaign=gmp_mcp_codeassist_v1_aistudio"

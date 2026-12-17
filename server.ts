@@ -1608,6 +1608,7 @@ function createApiRouter(): express.Router {
       lng,
       initialRadiusKm: Number.isFinite(radiusKm) && radiusKm > 0 ? radiusKm : 10,
       registeredProviders: bookableProviders,
+      directoryFacilities: store.directoryFacilities,
       googleApiKey: getGoogleServerMapsKey(),
     });
     res.json(discovery);

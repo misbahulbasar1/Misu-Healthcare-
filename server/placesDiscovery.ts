@@ -1,4 +1,12 @@
-import type { NearbyPlace, PlaceDiscoveryResponse, Provider } from '../src/types/misu.js';
+import { INITIAL_DAKSHIN_DINAJPUR_FACILITIES } from '../src/data/dakshinDinajpurDirectory.js';
+import { INDIAN_MAJOR_HOSPITALS } from '../src/data/indianHospitalsDirectory.js';
+import type {
+  DirectoryFacility,
+  FacilityKind,
+  NearbyPlace,
+  PlaceDiscoveryResponse,
+  Provider,
+} from '../src/types/misu.js';
 
 const FIELD_MASK = [
   'places.id',
@@ -57,8 +65,32 @@ function classifyOsmTag(amenity = '', name = ''): NearbyPlace['categoryLabel'] {
   return 'Clinic';
 }
 
+function mapFacilityKindToCategory(kind: FacilityKind, name: string): NearbyPlace['categoryLabel'] {
+  if (name.toLowerCase().includes('medical college')) return 'Medical College';
+  switch (kind) {
+    case 'District Hospital':
+    case 'Sub-Divisional Hospital':
+    case 'Rural Hospital':
+      return 'Hospital';
+    case 'Private Hospital / Nursing Home':
+      return 'Nursing Home';
+    case 'Diagnostic Centre':
+      return 'Diagnostic Centre';
+    case 'BPHC / CHC':
+    case 'PHC':
+    case 'Clinic':
+    default:
+      return 'Clinic';
+  }
+}
+
 function normalizeName(s: string): string {
-  return s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return s
+    .split('|')[0]
+    .toLowerCase()
+    .replace(/institute of post graduate medical education\s*(?:&|and)?\s*research/g, 'ipgmer')
+    .replace(/\b(and|the|of)\b/g, '')
+    .replace(/[^a-z0-9]/g, '');
 }
 
 function matchesRegisteredProvider(place: NearbyPlace, providers: Provider[]): Provider | undefined {
@@ -72,6 +104,45 @@ function matchesRegisteredProvider(place: NearbyPlace, providers: Provider[]): P
     }
   }
   return undefined;
+}
+
+function buildDirectoryPlaces(directoryFacilities?: DirectoryFacility[]): NearbyPlace[] {
+  const ddList = (
+    directoryFacilities && directoryFacilities.length > 0
+      ? directoryFacilities
+      : INITIAL_DAKSHIN_DINAJPUR_FACILITIES
+  ).filter((f) => f.status !== 'on_misu');
+
+  const ddPlaces: NearbyPlace[] = ddList.map((f) => ({
+    placeId: f.id,
+    name: f.name,
+    categoryLabel: mapFacilityKindToCategory(f.type, f.name),
+    address: f.fullAddress,
+    area: `${f.blockOrTown}, Dakshin Dinajpur`,
+    lat: f.lat,
+    lng: f.lng,
+    distanceKm: 0,
+    phone: f.phone || undefined,
+    website: f.sourceUrl,
+    source: 'directory',
+  }));
+
+  const nationalPlaces: NearbyPlace[] = INDIAN_MAJOR_HOSPITALS.map((h) => ({
+    placeId: h.placeId,
+    name: h.name,
+    categoryLabel: h.categoryLabel,
+    address: h.address,
+    area: h.area || h.city,
+    lat: h.lat,
+    lng: h.lng,
+    distanceKm: 0,
+    phone: h.phone,
+    website: h.website,
+    googleMapsUri: h.googleMapsUri,
+    source: 'directory',
+  }));
+
+  return [...ddPlaces, ...nationalPlaces];
 }
 
 async function queryGooglePlacesNearbyAndText(
@@ -105,7 +176,7 @@ async function queryGooglePlacesNearbyAndText(
         },
       },
     }),
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(4500),
   });
 
   if (nearbyRes.status === 429 || nearbyRes.status === 403 || nearbyRes.status === 400) {
@@ -152,7 +223,7 @@ async function queryGooglePlacesNearbyAndText(
           },
         },
       }),
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(4500),
     });
 
     if (textRes.status === 429 || textRes.status === 403 || textRes.status === 400) {
@@ -195,7 +266,7 @@ async function queryOsmOverpass(
   radiusMeters: number
 ): Promise<NearbyPlace[]> {
   const cappedRadius = Math.min(50000, Math.max(2000, Math.round(radiusMeters)));
-  const overpassQuery = `[out:json][timeout:6];(nwr["amenity"~"^(hospital|clinic|doctors)$"](around:${cappedRadius},${lat.toFixed(5)},${lng.toFixed(5)}););out center 45;`;
+  const overpassQuery = `[out:json][timeout:5];(nwr["amenity"~"^(hospital|clinic|doctors)$"](around:${cappedRadius},${lat.toFixed(5)},${lng.toFixed(5)}););out center 45;`;
 
   const res = await fetch('https://overpass-api.de/api/interpreter', {
     method: 'POST',
@@ -204,7 +275,7 @@ async function queryOsmOverpass(
       'User-Agent': 'MisuHealthcareApp/1.0',
     },
     body: `data=${encodeURIComponent(overpassQuery)}`,
-    signal: AbortSignal.timeout(4500),
+    signal: AbortSignal.timeout(3500),
   });
 
   if (!res.ok) return [];
@@ -266,11 +337,14 @@ export async function discoverPlacesAround(params: {
   lng: number;
   initialRadiusKm?: number;
   registeredProviders: Provider[];
+  directoryFacilities?: DirectoryFacility[];
   googleApiKey?: string;
 }): Promise<PlaceDiscoveryResponse> {
-  const { lat, lng, registeredProviders } = params;
+  const { lat, lng, registeredProviders, directoryFacilities } = params;
   const initialKm = Math.max(5, Math.min(50, params.initialRadiusKm || 10));
   const cellKey = `${lat.toFixed(2)}_${lng.toFixed(2)}_${Math.round(initialKm)}`;
+
+  const directoryCatalog = buildDirectoryPlaces(directoryFacilities);
 
   const applyDeduplicationAndMatch = (
     rawPlaces: NearbyPlace[],
@@ -282,10 +356,24 @@ export async function discoverPlacesAround(params: {
     const matchedIds: string[] = [];
     const nearby: NearbyPlace[] = [];
     const seenPlaceIds = new Set<string>();
+    const seenNormalized = new Array<{ norm: string; lat: number; lng: number }>();
 
-    for (const p of rawPlaces) {
+    // Live Google / OSM places come first, then verified public hospital directory
+    const combinedRaw = [...rawPlaces, ...directoryCatalog];
+
+    for (const p of combinedRaw) {
       if (seenPlaceIds.has(p.placeId)) continue;
+      const norm = normalizeName(p.name);
+      const isDuplicate = seenNormalized.some(
+        (existing) =>
+          (existing.norm === norm || existing.norm.includes(norm) || norm.includes(existing.norm)) &&
+          haversineKm(existing.lat, existing.lng, p.lat, p.lng) <= 0.6
+      );
+      if (isDuplicate) continue;
+
       seenPlaceIds.add(p.placeId);
+      seenNormalized.push({ norm, lat: p.lat, lng: p.lng });
+
       const distanceKm = haversineKm(lat, lng, p.lat, p.lng);
       const enriched = { ...p, distanceKm };
       const matched = matchesRegisteredProvider(enriched, registeredProviders);
@@ -298,13 +386,30 @@ export async function discoverPlacesAround(params: {
 
     nearby.sort((a, b) => a.distanceKm - b.distanceKm);
 
+    const hasLiveOsm = nearby.some((n) => n.source === 'osm');
+    const hasLiveGoogle = nearby.some((n) => n.source === 'google');
+    const effectiveSource: PlaceDiscoveryResponse['source'] = hasLiveGoogle
+      ? 'google'
+      : hasLiveOsm
+        ? 'osm'
+        : source === 'google'
+          ? 'directory'
+          : 'directory';
+
+    const attribution =
+      effectiveSource === 'google'
+        ? 'Google Maps & Public Health Directory'
+        : effectiveSource === 'osm'
+          ? '© OpenStreetMap contributors & Public Health Directory'
+          : 'Public Health Portals (WB Health, NHM) & © OpenStreetMap contributors';
+
     return {
       nearby,
       matchedProviderIds: matchedIds,
       widenedToKm,
       widened: widenedToKm > initialKm,
-      source,
-      attribution: source === 'osm' ? '© OpenStreetMap contributors' : 'Google Maps',
+      source: effectiveSource,
+      attribution,
       quotaExceeded,
       notice,
       totalFound: nearby.length,
@@ -325,7 +430,7 @@ export async function discoverPlacesAround(params: {
   const googleKey = (params.googleApiKey || '').trim();
   const canUseGoogle = Boolean(googleKey) && Date.now() > googlePlacesCircuitBrokenUntil;
 
-  let merged = new Map<string, NearbyPlace>();
+  const merged = new Map<string, NearbyPlace>();
   let widenedToKm = initialKm;
   let source: PlaceDiscoveryResponse['source'] = canUseGoogle ? 'google' : 'osm';
   let quotaExceeded = false;
@@ -337,23 +442,28 @@ export async function discoverPlacesAround(params: {
     );
     for (const radiusKm of steps) {
       widenedToKm = radiusKm;
-      const res = await queryGooglePlacesNearbyAndText(
-        googleKey,
-        lat,
-        lng,
-        radiusKm * 1000,
-        radiusKm <= 25
-      );
-      if (res.fatalStatus) {
-        googlePlacesCircuitBrokenUntil = Date.now() + 10 * 60 * 1000;
-        quotaExceeded = res.fatalStatus === 429 || res.fatalStatus === 403;
-        notice =
-          'Google Places quota/billing limit reached; showing OpenStreetMap fallback results.';
+      try {
+        const res = await queryGooglePlacesNearbyAndText(
+          googleKey,
+          lat,
+          lng,
+          radiusKm * 1000,
+          radiusKm <= 25
+        );
+        if (res.fatalStatus) {
+          googlePlacesCircuitBrokenUntil = Date.now() + 10 * 60 * 1000;
+          quotaExceeded = res.fatalStatus === 429 || res.fatalStatus === 403;
+          notice =
+            'Google Places quota/billing limit reached; showing verified hospital directory & OpenStreetMap results.';
+          source = 'osm';
+          break;
+        }
+        for (const p of res.places) merged.set(p.placeId, p);
+        if (merged.size >= 20) break;
+      } catch {
         source = 'osm';
         break;
       }
-      for (const p of res.places) merged.set(p.placeId, p);
-      if (merged.size >= 20) break;
     }
 
     // Beyond 50 km -> multi-center points up to ~120 km if still fewer than 20 results
@@ -361,7 +471,12 @@ export async function discoverPlacesAround(params: {
       widenedToKm = 120;
       const centers = getMultiCenterPoints(lat, lng);
       const batch = await Promise.all(
-        centers.map((pt) => queryGooglePlacesNearbyAndText(googleKey, pt.lat, pt.lng, 50000, false))
+        centers.map((pt) =>
+          queryGooglePlacesNearbyAndText(googleKey, pt.lat, pt.lng, 50000, false).catch(() => ({
+            places: [] as NearbyPlace[],
+            fatalStatus: undefined,
+          }))
+        )
       );
       for (const res of batch) {
         if (res.fatalStatus) {
@@ -374,52 +489,52 @@ export async function discoverPlacesAround(params: {
     }
   }
 
-  // OpenStreetMap Overpass Fallback (when Google key/billing unavailable or quota exceeded)
+  // OpenStreetMap Overpass Fallback (quick 1-shot lookup so slow Overpass never blocks serverless response)
   if (source === 'osm' || merged.size === 0) {
     source = 'osm';
-    const osmRadii = [initialKm, 25, 50];
+    const localDirectoryCount = directoryCatalog.filter(
+      (p) => haversineKm(lat, lng, p.lat, p.lng) <= 50
+    ).length;
+
+    const osmRadii = localDirectoryCount >= 15 ? [initialKm] : [initialKm, 25];
     for (const rKm of osmRadii) {
-      widenedToKm = rKm;
+      widenedToKm = Math.max(widenedToKm, rKm);
       try {
         const osmResults = await queryOsmOverpass(lat, lng, rKm * 1000);
         for (const p of osmResults) merged.set(p.placeId, p);
-        if (merged.size >= 20) break;
+        if (merged.size + localDirectoryCount >= 15) break;
       } catch {
-        // Keep best-effort results without blocking UI
         break;
-      }
-    }
-    if (merged.size < 20) {
-      try {
-        widenedToKm = 120;
-        const centers = getMultiCenterPoints(lat, lng).slice(0, 2);
-        const extra = await Promise.all(
-          centers.map((pt) => queryOsmOverpass(pt.lat, pt.lng, 50000).catch(() => []))
-        );
-        for (const list of extra) {
-          for (const p of list) merged.set(p.placeId, p);
-        }
-      } catch {
-        // Non-fatal
       }
     }
   }
 
-  const allPlaces = Array.from(merged.values());
+  // Determine effective local widening radius from combined results
+  const nearbyWithinInitial =
+    Array.from(merged.values()).filter((p) => haversineKm(lat, lng, p.lat, p.lng) <= initialKm).length +
+    directoryCatalog.filter((p) => haversineKm(lat, lng, p.lat, p.lng) <= initialKm).length;
+
+  if (nearbyWithinInitial < 10) {
+    const within50 =
+      Array.from(merged.values()).filter((p) => haversineKm(lat, lng, p.lat, p.lng) <= 50).length +
+      directoryCatalog.filter((p) => haversineKm(lat, lng, p.lat, p.lng) <= 50).length;
+    widenedToKm = within50 >= 10 ? 50 : 120;
+  }
+
+  const allLivePlaces = Array.from(merged.values());
   discoveryCache.set(cellKey, {
     expiresAt: Date.now() + CELL_CACHE_TTL_MS,
-    places: allPlaces,
+    places: allLivePlaces,
     response: {
       nearby: [],
       widenedToKm,
       widened: widenedToKm > initialKm,
-      source,
-      attribution: source === 'osm' ? '© OpenStreetMap contributors' : 'Google Maps',
+      source: allLivePlaces.length > 0 ? source : 'directory',
       quotaExceeded,
       notice,
-      totalFound: allPlaces.length,
+      totalFound: allLivePlaces.length + directoryCatalog.length,
     },
   });
 
-  return applyDeduplicationAndMatch(allPlaces, widenedToKm, source, quotaExceeded, notice);
+  return applyDeduplicationAndMatch(allLivePlaces, widenedToKm, source, quotaExceeded, notice);
 }

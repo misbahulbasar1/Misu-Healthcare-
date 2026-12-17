@@ -77,7 +77,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   // Live Google Places / OpenStreetMap Overpass facility discovery
   const [discovery, setDiscovery] = useState<PlaceDiscoveryResponse | null>(null);
   const [discoverLoading, setDiscoverLoading] = useState(false);
-  const [nearbyVisibleCount, setNearbyVisibleCount] = useState(9);
+  const [nearbyVisibleCount, setNearbyVisibleCount] = useState(12);
   const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
 
   // Local filter draft inside Flipkart/Amazon-style filter sheet
@@ -93,7 +93,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   useEffect(() => {
     const controller = new AbortController();
     setDiscoverLoading(true);
-    setNearbyVisibleCount(9);
+    setNearbyVisibleCount(12);
 
     apiRequest<PlaceDiscoveryResponse>(
       `/api/places/discover?lat=${encodeURIComponent(location.lat)}&lng=${encodeURIComponent(
@@ -214,9 +214,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
         (n) =>
           n.name.toLowerCase().includes(q) ||
           n.address.toLowerCase().includes(q) ||
+          n.area.toLowerCase().includes(q) ||
           n.categoryLabel.toLowerCase().includes(q)
       )
-      .slice(0, 4);
+      .slice(0, 10);
 
     return { onMisu: onMisu.slice(0, 6), nearby: nearbyMatches };
   }, [searchQuery, providers, nearbyPlaces]);
@@ -447,9 +448,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 : discovery?.notice}
             </span>
           </div>
-          {discovery?.source === 'osm' && (
+          {(discovery?.source === 'osm' || discovery?.source === 'directory') && discovery?.attribution && (
             <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              © OpenStreetMap contributors
+              {discovery.attribution}
             </span>
           )}
         </div>
@@ -524,10 +525,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <Building2 className="w-6 h-6" />
             </div>
             <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
-              No On Misu providers match your active specialization or fee filter
+              {activeFilterCount > 0
+                ? 'No On Misu providers match your active specialization or fee filter'
+                : 'No registered “On Misu” providers live in this view yet'}
             </h3>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 max-w-md mx-auto">
-              Clear your filters to view bookable providers, or browse real hospitals &amp; clinics discovered below under &ldquo;Nearby&rdquo;.
+              {activeFilterCount > 0
+                ? 'Clear your filters to view bookable providers, or browse real hospitals & clinics discovered below under “Nearby”.'
+                : 'Approved hospitals and clinics with active payout KYC will appear here for instant booking. Browse real hospitals, clinics & medical colleges below under Nearby.'}
             </p>
             {activeFilterCount > 0 && (
               <button
@@ -629,9 +634,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 Not on Misu yet
               </span>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Real facilities discovered near {locationSummary} (radius {discovery?.widenedToKm || 10} km, sorted by distance).
-              Online slot booking requires the hospital to join &amp; verify on Misu.
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+              Showing {Math.min(nearbyVisibleCount, nearbyPlaces.length)} of {nearbyPlaces.length} hospitals near{' '}
+              {locationSummary} (radius {discovery?.widenedToKm || 10} km, sorted by distance). Online slot booking requires the hospital to join &amp; verify on Misu.
             </p>
           </div>
 
@@ -745,13 +750,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
 
             {nearbyPlaces.length > nearbyVisibleCount && (
-              <div className="flex justify-center pt-2">
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => setNearbyVisibleCount((c) => c + 9)}
+                  onClick={() => setNearbyVisibleCount((c) => c + 18)}
                   className="px-6 py-2.5 rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-teal-500 text-xs font-bold text-slate-800 dark:text-slate-100 cursor-pointer"
                 >
                   Load more ({nearbyPlaces.length - nearbyVisibleCount} remaining)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNearbyVisibleCount(nearbyPlaces.length)}
+                  className="px-5 py-2.5 rounded-2xl bg-teal-600 hover:bg-teal-700 text-xs font-bold text-white cursor-pointer"
+                >
+                  Show all ({nearbyPlaces.length})
                 </button>
               </div>
             )}

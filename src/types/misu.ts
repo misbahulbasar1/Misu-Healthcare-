@@ -370,7 +370,7 @@ export interface NearbyPlace {
   phone?: string;
   website?: string;
   googleMapsUri?: string;
-  source: 'google' | 'osm';
+  source: 'google' | 'osm' | 'directory';
 }
 
 export interface PlaceDiscoveryResponse {
@@ -378,7 +378,7 @@ export interface PlaceDiscoveryResponse {
   matchedProviderIds: string[];
   widenedToKm: number;
   widened: boolean;
-  source: 'google' | 'osm' | 'cache';
+  source: 'google' | 'osm' | 'directory' | 'cache';
   attribution?: string;
   quotaExceeded?: boolean;
   notice?: string;
