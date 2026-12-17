@@ -96,8 +96,34 @@ dotenv.config();
 
 const PORT = 3000;
 const OWNER_EMAIL = (process.env.SUPER_ADMIN_EMAIL || SUPER_ADMIN_EMAIL).trim().toLowerCase();
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const IS_PROD = process.env.NODE_ENV === 'production';
+const DATA_DIR = path.resolve(process.cwd(), '.data');
+const STORE_FILE = path.join(DATA_DIR, 'misu-store.json');
+const SECRET_FILE = path.join(DATA_DIR, 'misu-session.key');
+const PERSIST_ENABLED = process.env.MISU_NO_LISTEN !== '1';
+
+function resolveSessionSecret(): string {
+  if (process.env.SESSION_SECRET?.trim()) {
+    return process.env.SESSION_SECRET.trim();
+  }
+  if (PERSIST_ENABLED) {
+    try {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      if (fs.existsSync(SECRET_FILE)) {
+        const existing = fs.readFileSync(SECRET_FILE, 'utf8').trim();
+        if (existing.length >= 32) return existing;
+      }
+      const generated = crypto.randomBytes(32).toString('hex');
+      fs.writeFileSync(SECRET_FILE, generated, { mode: 0o600 });
+      return generated;
+    } catch {
+      // fall through to ephemeral secret
+    }
+  }
+  return crypto.randomBytes(32).toString('hex');
+}
+
+const SESSION_SECRET = resolveSessionSecret();
 
 // --- Password Hashing (bcrypt, with legacy scrypt compatibility) ---
 function hashPassword(password: string): string {
@@ -273,7 +299,81 @@ function buildInitialStore(): MisuStore {
   };
 }
 
-const store = buildInitialStore();
+function loadOrBuildStore(): MisuStore {
+  const fresh = buildInitialStore();
+  if (!PERSIST_ENABLED) return fresh;
+  try {
+    if (!fs.existsSync(STORE_FILE)) return fresh;
+    const raw = fs.readFileSync(STORE_FILE, 'utf8');
+    const saved = JSON.parse(raw) as Partial<MisuStore>;
+    if (Array.isArray(saved.users) && saved.users.length > 0) {
+      // Always keep seed users available if demo mode is enabled & ensure owner exists
+      const byEmail = new Map<string, StoredUser>();
+      for (const u of fresh.users) byEmail.set(u.email.toLowerCase(), u);
+      for (const u of saved.users) {
+        if (u && typeof u.email === 'string') {
+          byEmail.set(u.email.toLowerCase(), u);
+        }
+      }
+      fresh.users = Array.from(byEmail.values());
+    }
+    if (typeof saved.claimedSuperAdminHash === 'string' || saved.claimedSuperAdminHash === null) {
+      fresh.claimedSuperAdminHash = saved.claimedSuperAdminHash;
+    }
+    if (Array.isArray(saved.providers) && saved.providers.length > 0) {
+      fresh.providers = saved.providers;
+    }
+    if (Array.isArray(saved.applications)) fresh.applications = saved.applications;
+    if (Array.isArray(saved.appointments)) fresh.appointments = saved.appointments;
+    if (Array.isArray(saved.paymentOrders)) fresh.paymentOrders = saved.paymentOrders;
+    if (Array.isArray(saved.refunds)) fresh.refunds = saved.refunds;
+    if (Array.isArray(saved.reports) && saved.reports.length > 0) fresh.reports = saved.reports;
+    if (Array.isArray(saved.directoryFacilities) && saved.directoryFacilities.length > 0) {
+      fresh.directoryFacilities = saved.directoryFacilities;
+    }
+    if (Array.isArray(saved.directoryDoctors) && saved.directoryDoctors.length > 0) {
+      fresh.directoryDoctors = saved.directoryDoctors;
+    }
+    if (Array.isArray(saved.auditLogs)) fresh.auditLogs = saved.auditLogs;
+    if (Array.isArray(saved.notifications)) fresh.notifications = saved.notifications;
+    if (saved.settings && typeof saved.settings === 'object') {
+      fresh.settings = { ...fresh.settings, ...saved.settings };
+    }
+  } catch {
+    // Ignore corrupt store file and fall back cleanly
+  }
+  return fresh;
+}
+
+const store = loadOrBuildStore();
+
+function persistStoreToDisk() {
+  if (!PERSIST_ENABLED) return;
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const snapshot = {
+      users: store.users,
+      providers: store.providers,
+      applications: store.applications,
+      appointments: store.appointments,
+      paymentOrders: store.paymentOrders,
+      refunds: store.refunds,
+      reports: store.reports,
+      directoryFacilities: store.directoryFacilities,
+      directoryDoctors: store.directoryDoctors,
+      auditLogs: store.auditLogs,
+      notifications: store.notifications,
+      settings: store.settings,
+      claimedSuperAdminHash: store.claimedSuperAdminHash,
+    };
+    const tmpFile = `${STORE_FILE}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(snapshot), { mode: 0o600 });
+    fs.renameSync(tmpFile, STORE_FILE);
+  } catch {
+    // Non-fatal persistence fallback
+  }
+}
+
 const otpSecurity = new OtpSecurityStore(process.env.OTP_SECRET || SESSION_SECRET);
 const rateLimits = new Map<string, { count: number; resetAt: number }>();
 
@@ -290,8 +390,11 @@ function checkRateLimit(key: string, maxCount: number, windowMs: number): boolea
 }
 
 function sanitizeUser(u: StoredUser): UserProfile {
-  const { passwordHash: _omit, sessionVersion: _sv, locationState: _loc, ...safe } = u;
-  return safe;
+  const { passwordHash, sessionVersion: _sv, locationState: _loc, ...safe } = u;
+  return {
+    ...safe,
+    hasPassword: Boolean(passwordHash),
+  };
 }
 
 function sanitizeProvider(p: Provider): Provider {
@@ -415,7 +518,52 @@ function addAuditLog(
   });
 }
 
-// --- Express Auth Middleware ---
+// --- Express Auth Middleware & HttpOnly Session Cookie ---
+const SESSION_COOKIE_NAME = 'misu_session';
+
+function parseCookies(cookieHeader: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    try {
+      out[key] = decodeURIComponent(val);
+    } catch {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+function isRequestHttps(req: Request): boolean {
+  const xfProto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  return req.secure || xfProto.includes('https');
+}
+
+function setSessionCookie(req: Request, res: Response, token: string) {
+  const https = isRequestHttps(req);
+  res.cookie(SESSION_COOKIE_NAME, token, {
+    httpOnly: true,
+    path: '/',
+    maxAge: 12 * 60 * 60 * 1000,
+    sameSite: https ? 'none' : 'lax',
+    secure: https,
+  });
+}
+
+function clearSessionCookie(req: Request, res: Response) {
+  const https = isRequestHttps(req);
+  res.clearCookie(SESSION_COOKIE_NAME, {
+    httpOnly: true,
+    path: '/',
+    sameSite: https ? 'none' : 'lax',
+    secure: https,
+  });
+}
+
 interface AuthedRequest extends Request {
   authUser?: StoredUser;
   authPayload?: TokenPayload;
@@ -423,8 +571,18 @@ interface AuthedRequest extends Request {
 
 function extractAuth(req: AuthedRequest, _res: Response, next: NextFunction) {
   const header = req.headers.authorization;
+  let rawToken: string | null = null;
   if (header && header.startsWith('Bearer ')) {
-    const payload = verifyToken(header.slice(7).trim());
+    rawToken = header.slice(7).trim();
+  } else {
+    const cookies = parseCookies(req.headers.cookie);
+    if (cookies[SESSION_COOKIE_NAME]) {
+      rawToken = cookies[SESSION_COOKIE_NAME];
+    }
+  }
+
+  if (rawToken) {
+    const payload = verifyToken(rawToken);
     if (payload) {
       const user = store.users.find((u) => u.id === payload.uid);
       const currentVersion = user?.sessionVersion ?? 1;
@@ -476,6 +634,16 @@ function requireSuperAdmin(req: AuthedRequest, res: Response, next: NextFunction
 function createApiRouter(): express.Router {
   const router = express.Router();
   router.use(extractAuth);
+  router.use((req: Request, res: Response, next: NextFunction) => {
+    if (PERSIST_ENABLED && req.method !== 'GET' && req.method !== 'HEAD') {
+      res.on('finish', () => {
+        if (res.statusCode < 400) {
+          persistStoreToDisk();
+        }
+      });
+    }
+    next();
+  });
 
   // Health & public settings
   router.get('/bootstrap', (req: AuthedRequest, res: Response) => {
@@ -696,6 +864,7 @@ function createApiRouter(): express.Router {
       sv: existingUser.sessionVersion ?? 1,
       sa2fa: purpose === 'super_admin_2fa' && existingUser.role === 'super_admin',
     });
+    setSessionCookie(req, res, token);
     res.json({
       status: 'logged_in',
       token,
@@ -767,6 +936,7 @@ function createApiRouter(): express.Router {
       role: newUser.role,
       sv: newUser.sessionVersion,
     });
+    setSessionCookie(req, res, token);
     res.status(201).json({ token, user: sanitizeUser(newUser) });
   });
 
@@ -796,7 +966,31 @@ function createApiRouter(): express.Router {
     }
 
     const user = store.users.find((u) => u.email === email);
-    if (!user || !user.passwordHash || !verifyPassword(password, user.passwordHash)) {
+
+    // If user signed up via Google and never created a password, give a clear actionable prompt without locking them out
+    if (user && !user.passwordHash && user.authMode === 'google') {
+      res.status(400).json({
+        error:
+          'This email is linked to Google Sign-In and does not have a password yet. Tap "Continue with Google" or "Email OTP", or use "Forgot password?" to set one.',
+        code: 'GOOGLE_NO_PASSWORD',
+      });
+      return;
+    }
+
+    // If owner claimed a password via /super-admin or set SUPER_ADMIN_PASSWORD, honor it cleanly
+    let passwordMatches = Boolean(user?.passwordHash && verifyPassword(password, user.passwordHash));
+    if (!passwordMatches && user && user.email === OWNER_EMAIL) {
+      const envPass = process.env.SUPER_ADMIN_PASSWORD?.trim();
+      if (envPass) {
+        const a = Buffer.from(password);
+        const b = Buffer.from(envPass);
+        passwordMatches = a.length === b.length && crypto.timingSafeEqual(a, b);
+      } else if (store.claimedSuperAdminHash) {
+        passwordMatches = verifyPassword(password, store.claimedSuperAdminHash);
+      }
+    }
+
+    if (!user || !passwordMatches) {
       const failState = otpSecurity.recordFailedLogin(email);
       res.status(failState.locked ? 423 : 401).json({
         error: failState.message,
@@ -813,6 +1007,7 @@ function createApiRouter(): express.Router {
       role: user.role,
       sv: user.sessionVersion ?? 1,
     });
+    setSessionCookie(req, res, token);
     res.json({ token, user: sanitizeUser(user) });
   });
 
@@ -879,9 +1074,36 @@ function createApiRouter(): express.Router {
     const uid = String(req.body?.uid || '').trim();
     const email = normalizeEmail(String(req.body?.email || ''));
     const fullName = String(req.body?.fullName || 'Misu User').trim().slice(0, 120);
+    const idToken = typeof req.body?.idToken === 'string' ? req.body.idToken.trim() : '';
+
     if (!uid || !isValidEmail(email)) {
       res.status(400).json({ error: 'Valid Firebase user details are required.' });
       return;
+    }
+
+    // Sanity check Firebase ID token payload consistency when provided
+    if (idToken) {
+      const parts = idToken.split('.');
+      if (parts.length !== 3) {
+        res.status(401).json({ error: 'Invalid Firebase token format.' });
+        return;
+      }
+      try {
+        const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as {
+          sub?: string;
+          user_id?: string;
+          email?: string;
+        };
+        const tokenUid = claims.sub || claims.user_id || '';
+        const tokenEmail = claims.email ? normalizeEmail(claims.email) : '';
+        if ((tokenUid && tokenUid !== uid) || (tokenEmail && tokenEmail !== email)) {
+          res.status(401).json({ error: 'Firebase session mismatch.' });
+          return;
+        }
+      } catch {
+        res.status(401).json({ error: 'Invalid Firebase token.' });
+        return;
+      }
     }
 
     let user = store.users.find((u) => u.email === email);
@@ -889,7 +1111,7 @@ function createApiRouter(): express.Router {
       user = {
         id: uid,
         email,
-        fullName,
+        fullName: fullName.length >= 2 ? fullName : 'Misu Patient',
         dob: '',
         phone: '',
         role: email === OWNER_EMAIL ? 'super_admin' : 'customer',
@@ -898,6 +1120,8 @@ function createApiRouter(): express.Router {
         createdAt: new Date().toISOString(),
       };
       store.users.push(user);
+    } else if (!user.fullName && fullName.length >= 2) {
+      user.fullName = fullName;
     }
 
     const token = signToken({
@@ -907,6 +1131,7 @@ function createApiRouter(): express.Router {
       sv: user.sessionVersion ?? 1,
       sa2fa: false,
     });
+    setSessionCookie(req, res, token);
     res.json({ token, user: sanitizeUser(user) });
   });
 
@@ -927,7 +1152,13 @@ function createApiRouter(): express.Router {
       role: user.role,
       sv: user.sessionVersion ?? 1,
     });
+    setSessionCookie(req, res, token);
     res.json({ token, user: sanitizeUser(user) });
+  });
+
+  router.post('/auth/logout', (req: Request, res: Response) => {
+    clearSessionCookie(req, res);
+    res.json({ ok: true });
   });
 
   // --- ACCOUNT SECTION (Section 10) ---
@@ -1331,6 +1562,7 @@ function createApiRouter(): express.Router {
       sv: user.sessionVersion,
       sa2fa: Boolean(req.authPayload?.sa2fa),
     });
+    setSessionCookie(req, res, refreshedToken);
     res.json({ success: true, token: refreshedToken });
   });
 
@@ -1346,6 +1578,7 @@ function createApiRouter(): express.Router {
         ? { ...a, status: 'cancelled', updatedAt: new Date().toISOString() }
         : a
     );
+    clearSessionCookie(req, res);
     res.json({ deleted: true });
   });
 

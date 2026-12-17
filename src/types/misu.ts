@@ -29,6 +29,7 @@ export interface UserProfile {
   role: UserRole;
   providerId?: string;
   authMode: 'email' | 'google' | 'demo';
+  hasPassword?: boolean;
   createdAt: string;
 }
 

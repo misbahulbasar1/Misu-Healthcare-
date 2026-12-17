@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CalendarCheck2,
   CheckCircle2,
   Clock,
+  Eye,
+  EyeOff,
   FileText,
   KeyRound,
   LogOut,
@@ -33,15 +35,26 @@ export const AccountView: React.FC = () => {
 
   const [showPasswordBox, setShowPasswordBox] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [passMsg, setPassMsg] = useState<string | null>(null);
   const [passErr, setPassErr] = useState<string | null>(null);
+  const [savingPassword, setSavingPassword] = useState(false);
 
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
+  useEffect(() => {
+    if (!user) return;
+    setFullName(user.fullName || '');
+    setDob(user.dob || '');
+    setPhone(user.phone || '');
+  }, [user]);
+
   if (!user) return null;
+
+  const requiresCurrentPassword = user.hasPassword !== false;
 
   const upcomingAppointments = myAppointments.filter(
     (a) => a.status === 'confirmed' || a.status === 'booked'
@@ -83,20 +96,30 @@ export const AccountView: React.FC = () => {
       setPassErr(`Password must meet all rules: ${check.errors.join(', ')}.`);
       return;
     }
+    setSavingPassword(true);
     try {
       const res = await apiFetch<{ success: boolean; token?: string }>('/api/account/change-password', {
         method: 'POST',
-        body: JSON.stringify({ currentPassword, newPassword }),
+        body: JSON.stringify({
+          currentPassword: requiresCurrentPassword ? currentPassword : '',
+          newPassword,
+        }),
       });
       if (res.token && user) {
-        setSession(res.token, user, superAdminVerified);
+        setSession(res.token, { ...user, hasPassword: true }, superAdminVerified);
       }
       setCurrentPassword('');
       setNewPassword('');
       setConfirmNewPassword('');
-      setPassMsg('Password updated securely and other active sessions signed out.');
+      setPassMsg(
+        requiresCurrentPassword
+          ? 'Password updated securely and other active sessions signed out.'
+          : 'Account password set! You can now sign in with Email + Password as well as Google.'
+      );
     } catch (err) {
       setPassErr(err instanceof Error ? err.message : 'Could not update password.');
+    } finally {
+      setSavingPassword(false);
     }
   };
 
@@ -380,11 +403,15 @@ export const AccountView: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
-            onClick={() => setShowPasswordBox((v) => !v)}
+            onClick={() => {
+              setShowPasswordBox((v) => !v);
+              setPassMsg(null);
+              setPassErr(null);
+            }}
             className="inline-flex items-center gap-2 text-sm font-semibold text-slate-800 dark:text-slate-100 hover:text-teal-600 cursor-pointer"
           >
             <KeyRound className="w-4 h-4 text-sky-600" />
-            Change Password
+            {requiresCurrentPassword ? 'Change Password' : 'Set Account Password'}
           </button>
 
           {user.role !== 'super_admin' && (
@@ -401,20 +428,38 @@ export const AccountView: React.FC = () => {
 
         {showPasswordBox && (
           <form onSubmit={handleChangePassword} className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3.5 max-w-md">
-            <div>
-              <label htmlFor="acc-curr-pass" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Current Password
-              </label>
-              <input
-                id="acc-curr-pass"
-                type="password"
-                required
-                placeholder="Enter current password"
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-                className="w-full h-11 px-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
-              />
-            </div>
+            {!requiresCurrentPassword && (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                You signed in with Google. Set a password here if you also want to sign in with Email + Password.
+              </p>
+            )}
+            {requiresCurrentPassword && (
+              <div>
+                <label htmlFor="acc-curr-pass" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Current Password
+                </label>
+                <div className="relative">
+                  <input
+                    id="acc-curr-pass"
+                    type={showCurrentPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    required
+                    placeholder="Enter current password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    className="w-full h-11 pl-3.5 pr-11 rounded-2xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showCurrentPassword ? 'Hide current password' : 'Show current password'}
+                    onClick={() => setShowCurrentPassword((v) => !v)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 cursor-pointer"
+                  >
+                    {showCurrentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+            )}
             <PasswordStrengthFields
               passwordId="acc-new-pass"
               confirmId="acc-confirm-pass"
@@ -427,9 +472,14 @@ export const AccountView: React.FC = () => {
             />
             <button
               type="submit"
-              className="h-11 px-5 rounded-2xl bg-slate-900 dark:bg-teal-600 text-white text-xs font-semibold cursor-pointer"
+              disabled={savingPassword}
+              className="h-11 px-5 rounded-2xl bg-slate-900 dark:bg-teal-600 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
             >
-              Update Password
+              {savingPassword
+                ? 'Saving...'
+                : requiresCurrentPassword
+                ? 'Update Password'
+                : 'Set Password'}
             </button>
             {passMsg && <p className="text-xs text-emerald-600 font-semibold">{passMsg}</p>}
             {passErr && <p className="text-xs text-rose-600 font-semibold">{passErr}</p>}

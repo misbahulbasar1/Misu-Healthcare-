@@ -196,7 +196,7 @@ service cloud.firestore {
         loc.keys().hasOnly([
           'label', 'displayName', 'area', 'address', 'city', 'district', 'state',
           'pincode', 'lat', 'lng', 'level', 'source', 'placeId', 'isApproximate',
-          'accuracyMeters', 'updatedAt'
+          'accuracyMeters', 'viewportBounds', 'updatedAt'
         ]) &&
         (!('label' in loc) || (loc.label is string && loc.label in ['Home', 'Work'])) &&
         (!('displayName' in loc) || (loc.displayName is string && loc.displayName.size() <= 160)) &&
@@ -213,6 +213,15 @@ service cloud.firestore {
         (!('placeId' in loc) || (loc.placeId is string && loc.placeId.size() <= 160)) &&
         (!('isApproximate' in loc) || loc.isApproximate is bool) &&
         (!('accuracyMeters' in loc) || (loc.accuracyMeters is number && loc.accuracyMeters >= 0)) &&
+        (!('viewportBounds' in loc) || (
+          loc.viewportBounds is map &&
+          loc.viewportBounds.keys().hasAll(['north', 'south', 'east', 'west']) &&
+          loc.viewportBounds.keys().hasOnly(['north', 'south', 'east', 'west']) &&
+          loc.viewportBounds.north is number &&
+          loc.viewportBounds.south is number &&
+          loc.viewportBounds.east is number &&
+          loc.viewportBounds.west is number
+        )) &&
         (!('updatedAt' in loc) || (loc.updatedAt is string && loc.updatedAt.size() <= 40));
     }
 

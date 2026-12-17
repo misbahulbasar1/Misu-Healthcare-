@@ -3,6 +3,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import {
   auth,
   loadFirebaseLocationState,
+  mapFirebaseAuthError,
   signInWithGooglePopup,
   signOutFirebase,
   syncFirebaseLocationState,
@@ -135,6 +136,7 @@ export const MisuProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Security rule: keep Bearer auth token strictly in React memory (never localStorage)
   const [token, setToken] = useState<string | null>(null);
   const tokenRef = useRef<string | null>(null);
+  const googleSyncLockRef = useRef<boolean>(false);
   const [user, setUser] = useState<UserProfile | null>(null);
   const userRef = useRef<UserProfile | null>(null);
   const [superAdminVerified, setSuperAdminVerified] = useState(false);
@@ -222,13 +224,14 @@ export const MisuProvider: React.FC<{ children: React.ReactNode }> = ({ children
         recentSearches: nextRecents,
         savedPlaces: nextSaved,
       };
-      if (activeToken) {
+      if (activeToken || userRef.current) {
         try {
           await fetch('/api/account/location', {
             method: 'PUT',
+            credentials: 'same-origin',
             headers: {
               'Content-Type': 'application/json',
-              Authorization: `Bearer ${activeToken}`,
+              ...(activeToken ? { Authorization: `Bearer ${activeToken}` } : {}),
             },
             body: JSON.stringify(payload),
           });
@@ -327,7 +330,7 @@ export const MisuProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (activeToken && !headers.has('Authorization')) {
       headers.set('Authorization', `Bearer ${activeToken}`);
     }
-    const res = await fetch(url, { ...init, headers });
+    const res = await fetch(url, { ...init, credentials: 'same-origin', headers });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
@@ -365,7 +368,8 @@ export const MisuProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const headers: Record<string, string> = {};
       if (activeToken) headers.Authorization = `Bearer ${activeToken}`;
 
-      const bootRes = await fetch('/api/bootstrap', { headers });
+      let bootedUser: UserProfile | null = null;
+      const bootRes = await fetch('/api/bootstrap', { headers, credentials: 'same-origin' });
       if (bootRes.ok) {
         const boot = await bootRes.json();
         setProviders(boot.providers || []);
@@ -375,13 +379,17 @@ export const MisuProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setSeedDemoEnabled(Boolean(boot.seedDemoEnabled));
         setGatewayTestMode(boot.gatewayTestMode !== false);
         if (boot.user) {
-          setUser(boot.user);
+          bootedUser = boot.user as UserProfile;
+          setUser(bootedUser);
           setSuperAdminVerified(Boolean(boot.superAdminVerified));
+        } else if (!activeToken) {
+          setUser(null);
+          setSuperAdminVerified(false);
         }
       }
 
-      if (activeToken) {
-        const meRes = await fetch('/api/account/me', { headers });
+      if (activeToken || bootedUser) {
+        const meRes = await fetch('/api/account/me', { headers, credentials: 'same-origin' });
         if (meRes.ok) {
           const me = await meRes.json();
           setUser(me.user);
@@ -420,32 +428,64 @@ export const MisuProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [refreshAll]
   );
 
+  const syncFirebaseUserToSession = useCallback(
+    async (fbUser: NonNullable<typeof auth.currentUser>) => {
+      if (!fbUser.email) {
+        throw new Error('Your Google account did not return an email address.');
+      }
+      try {
+        await syncFirebaseUserProfile(fbUser);
+      } catch (err) {
+        console.warn('Firestore profile sync warning:', err);
+      }
+      let idToken = '';
+      try {
+        idToken = await fbUser.getIdToken();
+      } catch {
+        // fallback cleanly without token if offline
+      }
+      const res = await fetch('/api/auth/firebase-sync', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          uid: fbUser.uid,
+          email: fbUser.email,
+          fullName: fbUser.displayName || 'Misu Patient',
+          idToken,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Unable to sync Google session.');
+      tokenRef.current = data.token;
+      setToken(data.token);
+      setUser(data.user);
+      setSuperAdminVerified(false);
+      await refreshAll(data.token);
+    },
+    [refreshAll]
+  );
+
   const loginWithGoogle = useCallback(async () => {
-    const fbUser = await signInWithGooglePopup();
-    // Sync to Cloud Firestore (with structured handleFirestoreError)
+    googleSyncLockRef.current = true;
     try {
-      await syncFirebaseUserProfile(fbUser);
+      const fbUser = await signInWithGooglePopup();
+      await syncFirebaseUserToSession(fbUser);
     } catch (err) {
-      console.error('Firestore profile sync warning:', err);
+      const mapped = mapFirebaseAuthError(err);
+      const friendly = new Error(mapped.message) as Error & { cancelled?: boolean };
+      friendly.cancelled = mapped.cancelled;
+      throw friendly;
+    } finally {
+      googleSyncLockRef.current = false;
     }
-    const res = await fetch('/api/auth/firebase-sync', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        uid: fbUser.uid,
-        email: fbUser.email,
-        fullName: fbUser.displayName || 'Misu Patient',
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Unable to sync Google session.');
-    setSession(data.token, data.user, false);
-  }, [setSession]);
+  }, [syncFirebaseUserToSession]);
 
   const loginDemo = useCallback(
     async (persona: 'patient' | 'provider') => {
       const res = await fetch('/api/auth/demo-login', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ persona }),
       });
@@ -466,13 +506,18 @@ export const MisuProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setMyApplications([]);
     setMyNotifications([]);
     try {
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+    } catch {
+      // ignore
+    }
+    try {
       if (auth.currentUser) await signOutFirebase();
     } catch {
       // ignore
     }
   }, []);
 
-  // Boot: load public data, observe Firebase Auth, and support ?autostart=1 for testing
+  // Boot: load public data, observe Firebase Auth, restore HttpOnly cookie session, and support ?autostart=1
   useEffect(() => {
     let active = true;
     const params = new URLSearchParams(window.location.search);
@@ -480,35 +525,25 @@ export const MisuProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       if (!active) return;
+      if (googleSyncLockRef.current) {
+        return;
+      }
       if (fbUser && fbUser.email && !tokenRef.current) {
         try {
-          const res = await fetch('/api/auth/firebase-sync', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              uid: fbUser.uid,
-              email: fbUser.email,
-              fullName: fbUser.displayName || 'Misu Patient',
-            }),
-          });
-          if (res.ok && active) {
-            const data = await res.json();
-            tokenRef.current = data.token;
-            setToken(data.token);
-            setUser(data.user);
-            await refreshAll(data.token);
-          }
+          await syncFirebaseUserToSession(fbUser);
         } catch {
-          // fallback to clean login screen
-        }
-      } else if (autostart && !tokenRef.current) {
-        try {
-          await loginDemo('patient');
-        } catch {
-          // ignore
+          // fallback to existing cookie or clean login screen
+          await refreshAll(tokenRef.current);
         }
       } else {
         await refreshAll(tokenRef.current);
+        if (autostart && !tokenRef.current && !userRef.current) {
+          try {
+            await loginDemo('patient');
+          } catch {
+            // ignore
+          }
+        }
       }
       if (active) setAuthLoading(false);
     });
@@ -517,7 +552,7 @@ export const MisuProvider: React.FC<{ children: React.ReactNode }> = ({ children
       active = false;
       unsub();
     };
-  }, [loginDemo, refreshAll]);
+  }, [loginDemo, refreshAll, syncFirebaseUserToSession]);
 
   return (
     <MisuContext.Provider

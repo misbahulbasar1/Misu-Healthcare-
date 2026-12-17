@@ -40,3 +40,9 @@ test('firestore.rules blocks blanket signed-in list queries and enforces schema 
     assert.ok(rulesContent.includes(`function ${helper}(data)`), `Missing helper ${helper}`);
   }
 });
+
+test('firestore.rules permits viewportBounds inside UserLocationState entries', () => {
+  assert.ok(rulesContent.includes("'viewportBounds'"));
+  assert.ok(rulesContent.includes('isValidLocationEntry'));
+});
+
