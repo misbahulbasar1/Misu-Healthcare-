@@ -1,0 +1,6 @@
+{
+  "name": "Misu",
+  "description": "Find nearby verified doctors, clinics and hospitals, book numbered IRCTC-style appointment slots, pay fees via external UPI, and download medical test reports.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

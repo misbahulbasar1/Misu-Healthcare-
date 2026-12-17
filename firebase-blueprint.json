@@ -1,0 +1,200 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile containing PII (restricted to owner or Super Admin).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "dob": { "type": "string", "maxLength": 20 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "role": { "type": "string", "enum": ["customer", "provider_admin", "super_admin"] },
+        "providerId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "fullName", "role", "createdAt", "updatedAt"]
+    },
+    "Provider": {
+      "title": "Provider",
+      "description": "Approved hospital, clinic, or individual doctor listing visible to patients.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["hospital", "clinic", "individual"] },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "registrationNumber": { "type": "string", "maxLength": 80 },
+        "contactPerson": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "address": { "type": "string", "maxLength": 320 },
+        "area": { "type": "string", "maxLength": 120 },
+        "city": { "type": "string", "maxLength": 80 },
+        "district": { "type": "string", "maxLength": 80 },
+        "state": { "type": "string", "maxLength": 80 },
+        "pincode": { "type": "string", "maxLength": 12 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "openingHours": { "type": "string", "maxLength": 120 },
+        "about": { "type": "string", "maxLength": 1500 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "specialties": { "type": "array" },
+        "facilities": { "type": "array" },
+        "upiId": { "type": "string", "maxLength": 120 },
+        "upiPayeeName": { "type": "string", "maxLength": 120 },
+        "upiQrUrl": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["approved", "suspended", "banned"] },
+        "completedBookings": { "type": "number" },
+        "startingFee": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "type", "name", "city", "district", "state", "status", "completedBookings", "startingFee", "createdAt", "updatedAt"]
+    },
+    "ProviderApplication": {
+      "title": "ProviderApplication",
+      "description": "Verification submission created by a prospective provider for Super Admin approval.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicantUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["hospital", "clinic", "individual"] },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "registrationNumber": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "district": { "type": "string", "maxLength": 80 },
+        "state": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "rejectionReason": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "applicantUid", "type", "name", "status", "createdAt", "updatedAt"]
+    },
+    "Appointment": {
+      "title": "Appointment",
+      "description": "Patient appointment booking with numbered slot, estimated time, and external UPI status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "patientUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "providerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "providerOwnerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "doctorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "maxLength": 16 },
+        "slotNumber": { "type": "number" },
+        "estimatedTime": { "type": "string", "maxLength": 32 },
+        "patientName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "patientDob": { "type": "string", "maxLength": 20 },
+        "patientPhone": { "type": "string", "maxLength": 24 },
+        "reason": { "type": "string", "maxLength": 400 },
+        "fee": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["fees_paid", "fees_pending"] },
+        "upiTransactionId": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["booked", "completed", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "patientUid", "providerId", "providerOwnerUid", "doctorId", "date", "slotNumber", "estimatedTime", "patientName", "fee", "paymentStatus", "status", "createdAt", "updatedAt"]
+    },
+    "TestReport": {
+      "title": "TestReport",
+      "description": "Diagnostic lab test code and report metadata scoped to patient and issuing provider.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "testCode": { "type": "string", "minLength": 10, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "providerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "providerOwnerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "linkedPatientUid": { "type": "string", "maxLength": 128 },
+        "patientName": { "type": "string", "maxLength": 120 },
+        "patientDob": { "type": "string", "maxLength": 20 },
+        "testName": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["not_ready", "in_progress", "ready"] },
+        "expectedTime": { "type": "string", "maxLength": 80 },
+        "reportFileName": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "testCode", "providerId", "providerOwnerUid", "patientName", "patientDob", "testName", "status", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable Super Admin audit trail for approvals, rejections, suspensions, bans, and settings updates.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "maxLength": 64 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "action", "targetId", "createdAt"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Global platform configuration controlled exclusively by Super Admin.",
+      "type": "object",
+      "properties": {
+        "rankingMode": { "type": "string", "enum": ["bookings_desc", "fee_asc", "distance_asc"] },
+        "bookingWindowDays": { "type": "number" },
+        "aboutDeveloperTitle": { "type": "string", "maxLength": 160 },
+        "aboutDeveloperBody": { "type": "string", "maxLength": 2000 },
+        "specializations": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["rankingMode", "bookingWindowDays", "aboutDeveloperTitle", "aboutDeveloperBody", "specializations", "updatedAt"]
+    },
+    "UserLocationState": {
+      "title": "UserLocationState",
+      "description": "User's selected discovery location, recent searches, and saved Home/Work places (strictly scoped to owner or Super Admin).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "currentLocation": { "type": "object" },
+        "recentSearches": { "type": "array" },
+        "savedPlaces": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "currentLocation", "recentSearches", "savedPlaces", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile documents strictly scoped to the owning user or Super Admin."
+    },
+    "/userLocations/{userId}": {
+      "schema": { "$ref": "#/entities/UserLocationState" },
+      "description": "Saved discovery location, recent searches, and Home/Work places strictly scoped to the owning user or Super Admin."
+    },
+    "/providers/{providerId}": {
+      "schema": { "$ref": "#/entities/Provider" },
+      "description": "Publicly discoverable approved providers (suspended/banned hidden from non-admins)."
+    },
+    "/providerApplications/{applicationId}": {
+      "schema": { "$ref": "#/entities/ProviderApplication" },
+      "description": "Provider verification applications visible only to the applicant and Super Admin."
+    },
+    "/appointments/{appointmentId}": {
+      "schema": { "$ref": "#/entities/Appointment" },
+      "description": "Patient appointments accessible only to the owning patient, the assigned provider owner, and Super Admin."
+    },
+    "/testReports/{reportId}": {
+      "schema": { "$ref": "#/entities/TestReport" },
+      "description": "Sensitive medical test reports accessible only to the linked patient, issuing provider owner, and Super Admin."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only Super Admin audit logs."
+    },
+    "/platformSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/PlatformSettings" },
+      "description": "Global platform settings readable by signed-in users and writable only by Super Admin."
+    }
+  }
+}
